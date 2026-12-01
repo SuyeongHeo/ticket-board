@@ -417,7 +417,7 @@ const SNAP = 10;
 const colorHex = ['#7F77DD','#1D9E75','#D85A30','#D4537E','#BA7517','#2B7FB8','#B03A9B','#4C8C2B','#C0392B','#1AAAA0'];
 const colorMap = {};
 
-const APP_VERSION = '2026-11-25a';   // 파일을 새로 올릴 때마다 날짜가 바뀌어요
+const APP_VERSION = '2026-12-01a';   // 파일을 새로 올릴 때마다 날짜가 바뀌어요
 function setStatus(text){ document.getElementById('syncStatus').textContent = text; }
 (function showVersion(){
   const el = document.getElementById('appVersion');
@@ -667,22 +667,42 @@ function dateFromOffset(showISO, offset, bizDays){
 
 /* showDates 값은 예전엔 "2026-11-26" 문자열이었고,
    지금은 { date: "2026-11-26", template: "tpl..." } 형태 — 둘 다 읽을 수 있게 함 */
+/* 보드에 올라와 있는 일정에서 그 기준일의 가장 빠른 날짜를 찾는다.
+   체크리스트에 날짜를 등록하지 않고 "+ 일정"으로 직접 넣은 경우에도
+   D-day가 제대로 뜨도록 하는 대비책 */
+function baseDateFromBoard(projName, categoryName){
+  let best = '';
+  data.forEach(g => {
+    g.projects.forEach(p => {
+      if(p.name !== projName) return;
+      p.tasks.forEach(t => {
+        if(t.category !== categoryName) return;
+        const d = parseDateLabel(t.date);
+        if(!d || isNaN(d)) return;
+        const iso = toISODate(d);
+        if(!best || iso < best) best = iso;
+      });
+    });
+  });
+  return best;
+}
+
 function getShowDate(projName){
   const v = showDates[projName];
-  if(!v) return '';
-  return (typeof v === 'string') ? v : (v.date || '');
+  const saved = !v ? '' : ((typeof v === 'string') ? v : (v.date || ''));
+  return saved || baseDateFromBoard(projName, '공연일');
 }
 
 function getOpenDate(projName){
   const v = showDates[projName];
-  if(!v || typeof v === 'string') return '';
-  return v.openDate || '';
+  const saved = (!v || typeof v === 'string') ? '' : (v.openDate || '');
+  return saved || baseDateFromBoard(projName, '티켓오픈');
 }
 
 function getNoticeDate(projName){
   const v = showDates[projName];
-  if(!v || typeof v === 'string') return '';
-  return v.noticeDate || '';
+  const saved = (!v || typeof v === 'string') ? '' : (v.noticeDate || '');
+  return saved || baseDateFromBoard(projName, '오픈공지');
 }
 
 /* 공연일·티켓오픈은 여러 날일 수 있음 (공연 2~3일, 선예매/일반예매 등).
