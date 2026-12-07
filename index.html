@@ -418,7 +418,7 @@ const SNAP = 10;
 const colorHex = ['#7F77DD','#1D9E75','#D85A30','#D4537E','#BA7517','#2B7FB8','#B03A9B','#4C8C2B','#C0392B','#1AAAA0'];
 const colorMap = {};
 
-const APP_VERSION = '2026-12-07a';   // 파일을 새로 올릴 때마다 날짜가 바뀌어요
+const APP_VERSION = '2026-12-07b';   // 파일을 새로 올릴 때마다 날짜가 바뀌어요
 function setStatus(text){ document.getElementById('syncStatus').textContent = text; }
 (function showVersion(){
   const el = document.getElementById('appVersion');
@@ -6419,10 +6419,22 @@ function updateOwnerUI(){
    앱이 이미 알고 있는 것(기한, 공연일·티켓오픈까지 남은 날, 오픈 시각,
    지난 미완료)으로 급한 순서를 매긴다. */
 
+/* 이미 끝난 공연인가 — 브리핑에서 빼기 위한 판단
+   (직접 "종료" 표시했거나, 숨겼거나, 공연일이 지났으면 끝난 것으로 본다) */
+function isFinishedProject(projName){
+  if(isProjectClosed(projName)) return true;
+  if(isProjectHidden(projName)) return true;
+  if(isCommonWork(projName)) return false;        // 공통 업무는 계속 돌아가는 일
+  const showIso = getShowDate(projName);
+  if(showIso && showIso < toISODate(todayDate())) return true;
+  return false;
+}
+
 function briefingOwnerTasks(person){
   const today = todayDate();
   const todayLabel = formatDateLabel(today);
-  const out = { todays: [], carry: [], events: [], doneToday: 0 };
+  const out = { todays: [], carry: [], events: [], doneToday: 0, skipped: 0, skippedProjects: [] };
+  const finishedCache = {};
 
   data.forEach(g => {
     const gd = parseDateLabel(g.date);
@@ -6435,6 +6447,17 @@ function briefingOwnerTasks(person){
       const owner = projectOwners[pr.name] || getProjOwner(pr) || '';
       if(person && owner && !ownerIncludesPerson(owner, person)) return;
       if(person && !owner) return;   // 담당자 미지정은 남의 일로 보지 않음
+
+      if(finishedCache[pr.name] === undefined) finishedCache[pr.name] = isFinishedProject(pr.name);
+      if(finishedCache[pr.name]){
+        // 끝난 공연의 남아 있는 일은 브리핑에 올리지 않고 건수만 센다
+        pr.tasks.forEach(t => {
+          if(t.category || t.done) return;
+          out.skipped++;
+          if(out.skippedProjects.indexOf(pr.name) === -1) out.skippedProjects.push(pr.name);
+        });
+        return;
+      }
 
       pr.tasks.forEach(t => {
         if(t.category){
@@ -6538,6 +6561,8 @@ function buildBriefing(person){
     total: all.length,
     carryCount: raw.carry.length,
     doneToday: raw.doneToday,
+    skipped: raw.skipped,
+    skippedProjects: raw.skippedProjects,
     buckets: buckets,
     timeline: timeline,
     top: all[0] || null
@@ -6729,6 +6754,15 @@ function openBriefing(initialPerson){
       d.style.cssText = 'font-size:11.5px; color:#1D9E75; margin-top:-4px;';
       d.textContent = '오늘 이미 끝낸 일 ' + b.doneToday + '건';
       bodyWrap.appendChild(d);
+    }
+    if(b.skipped > 0){
+      const sk = document.createElement('div');
+      sk.style.cssText = 'font-size:11.5px; color:#aaa; margin-top:6px; line-height:1.6;';
+      const names = b.skippedProjects.slice(0, 4).join(', ') +
+        (b.skippedProjects.length > 4 ? ' 외 ' + (b.skippedProjects.length - 4) : '');
+      sk.textContent = '끝난 공연에 남아 있는 ' + b.skipped + '건은 숨겼어요 (' + names + ')';
+      sk.title = '공연일이 지났거나 "종료"로 표시한 콘서트예요. 콘서트별 현황에서 확인할 수 있어요.';
+      bodyWrap.appendChild(sk);
     }
   }
   render();
