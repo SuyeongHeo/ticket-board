@@ -364,6 +364,7 @@
 
   <div class="toolbar">
     <div class="tool-group">
+      <button id="briefingBtn" title="오늘 할 일을 급한 순서로 정리해서 보기">오늘 브리핑</button>
       <button id="projHistBtn" title="콘서트를 골라서 완료/미완료 업무를 한 번에 보기">콘서트별 현황</button>
       <button id="ownerLoadBtn" title="담당자별로 콘서트가 몇 개씩인지 보기">담당자별 현황</button>
     </div>
@@ -417,7 +418,7 @@ const SNAP = 10;
 const colorHex = ['#7F77DD','#1D9E75','#D85A30','#D4537E','#BA7517','#2B7FB8','#B03A9B','#4C8C2B','#C0392B','#1AAAA0'];
 const colorMap = {};
 
-const APP_VERSION = '2026-12-01a';   // 파일을 새로 올릴 때마다 날짜가 바뀌어요
+const APP_VERSION = '2026-12-07a';   // 파일을 새로 올릴 때마다 날짜가 바뀌어요
 function setStatus(text){ document.getElementById('syncStatus').textContent = text; }
 (function showVersion(){
   const el = document.getElementById('appVersion');
@@ -6413,6 +6414,373 @@ function updateOwnerUI(){
   weeklyBtn.title = weeklyViewOpen ? '하루씩 보기로 돌아가기' : '한 주를 펼쳐서 보기';
 }
 
+/* ═══════════ 오늘의 브리핑 ═══════════
+   아침에 "오늘 뭘 먼저 해야 하나"를 정리해 주는 화면.
+   앱이 이미 알고 있는 것(기한, 공연일·티켓오픈까지 남은 날, 오픈 시각,
+   지난 미완료)으로 급한 순서를 매긴다. */
+
+function briefingOwnerTasks(person){
+  const today = todayDate();
+  const todayLabel = formatDateLabel(today);
+  const out = { todays: [], carry: [], events: [], doneToday: 0 };
+
+  data.forEach(g => {
+    const gd = parseDateLabel(g.date);
+    if(!gd || isNaN(gd)) return;
+    const isToday = (g.date === todayLabel);
+    const isPast = gd < today;
+    if(!isToday && !isPast) return;
+
+    g.projects.forEach(pr => {
+      const owner = projectOwners[pr.name] || getProjOwner(pr) || '';
+      if(person && owner && !ownerIncludesPerson(owner, person)) return;
+      if(person && !owner) return;   // 담당자 미지정은 남의 일로 보지 않음
+
+      pr.tasks.forEach(t => {
+        if(t.category){
+          // 일정은 오늘 것만 타임라인에
+          if(isToday) out.events.push({ task: t, proj: pr.name });
+          return;
+        }
+        if(t.done){ if(isToday) out.doneToday++; return; }
+        const item = { task: t, proj: pr.name, dateLabel: g.date, fromPast: isPast };
+        if(isToday) out.todays.push(item); else out.carry.push(item);
+      });
+    });
+  });
+  return out;
+}
+
+/* 급한 정도를 점수로. 왜 급한지도 같이 돌려준다. */
+function briefingScore(item){
+  const t = item.task;
+  const reasons = [];
+  let score = 0;
+
+  const due = getDue(t);
+  if(due){
+    const left = dueDaysLeft(due);
+    if(left < 0){ score += 100; reasons.push('기한 ' + Math.abs(left) + '일 지남'); }
+    else if(left === 0){ score += 70; reasons.push('오늘이 기한'); }
+    else if(left === 1){ score += 32; reasons.push('내일이 기한'); }
+    else if(left <= 3){ score += 16; reasons.push('기한 D-' + left); }
+    else { score += 5; reasons.push('기한 D-' + left); }
+  }
+
+  if(item.fromPast){
+    // 오래 밀려 있을수록 더 위로
+    const past = parseDateLabel(item.dateLabel);
+    const days = Math.max(1, Math.round((todayDate() - past) / 86400000));
+    score += 55 + Math.min(25, days * 4);
+    reasons.push(formatDateShort(past) + '부터 못 끝낸 일' + (days >= 3 ? ' (' + days + '일째)' : ''));
+  }
+
+  // 오늘이 그 콘서트의 티켓오픈일·공연일이면 시간 싸움
+  const todayIso = toISODate(todayDate());
+  const openList = getBaseDateList(item.proj, 'open') || [];
+  const showList = getBaseDateList(item.proj, 'show') || [];
+  const openToday = openList.find(x => x && x.date === todayIso);
+  const showToday = showList.find(x => x && x.date === todayIso);
+  if(openToday){
+    score += 55;
+    reasons.push('오늘 티켓오픈' + (openToday.time ? ' ' + formatDisplayTime(openToday.time) : ''));
+  }
+  if(showToday){
+    score += 48;
+    reasons.push('오늘 공연' + (showToday.time ? ' ' + formatDisplayTime(showToday.time) : ''));
+  }
+
+  if(!openToday && !showToday){
+    const dd = getDdayNumber(item.proj);
+    if(dd !== null && dd >= 0){
+      if(dd <= 3){ score += 24; reasons.push('공연 D-' + dd); }
+      else if(dd <= 7){ score += 12; reasons.push('공연 D-' + dd); }
+    }
+  }
+
+  return { score: score, reasons: reasons };
+}
+
+function buildBriefing(person){
+  const raw = briefingOwnerTasks(person);
+  const all = raw.carry.concat(raw.todays).map(it => {
+    const s = briefingScore(it);
+    return Object.assign({}, it, { score: s.score, reasons: s.reasons });
+  }).sort((a, b) => (b.score - a.score) ||
+      a.proj.localeCompare(b.proj, 'ko') ||
+      (a.task.text || '').localeCompare(b.task.text || '', 'ko'));
+
+  const buckets = [
+    { key:'now',   label:'지금 바로',     hint:'늦었거나 오늘 시각이 걸려 있는 일', color:'#c0392b', items:[] },
+    { key:'am',    label:'오전 중에',     hint:'오늘 안에 끝나야 뒤가 안 밀리는 일', color:'#c47f17', items:[] },
+    { key:'today', label:'오늘 안에',     hint:'여유는 있지만 오늘 몫',             color:'#2563eb', items:[] },
+    { key:'later', label:'시간 남으면',   hint:'급하지 않은 일',                    color:'#6b7280', items:[] }
+  ];
+  all.forEach(it => {
+    if(it.score >= 90) buckets[0].items.push(it);
+    else if(it.score >= 55) buckets[1].items.push(it);
+    else if(it.score >= 20) buckets[2].items.push(it);
+    else buckets[3].items.push(it);
+  });
+
+  // 오늘 시각이 정해진 일정 (오픈 시각·공연 시각)
+  const timeline = raw.events.slice().sort((a, b) => {
+    const ta = timeToMinutes(a.task.deadline || '');
+    const tb = timeToMinutes(b.task.deadline || '');
+    if(ta === null && tb === null) return 0;
+    if(ta === null) return 1;
+    if(tb === null) return -1;
+    return ta - tb;
+  });
+
+  return {
+    person: person,
+    total: all.length,
+    carryCount: raw.carry.length,
+    doneToday: raw.doneToday,
+    buckets: buckets,
+    timeline: timeline,
+    top: all[0] || null
+  };
+}
+
+function briefingHeadline(b){
+  if(b.total === 0) return '오늘 남은 일이 없어요. 가볍게 시작하세요.';
+  const urgent = b.buckets[0].items.length;
+  const parts = ['남은 일 ' + b.total + '건'];
+  if(urgent > 0) parts.push('그중 급한 게 ' + urgent + '건');
+  if(b.carryCount > 0) parts.push('지난 날짜에서 넘어온 게 ' + b.carryCount + '건');
+  let line = parts.join(', ') + '이에요.';
+  if(b.top) line += ' "' + (b.top.task.text || '제목 없음') + '"부터 시작하는 게 좋겠어요.';
+  return line;
+}
+
+function openBriefing(initialPerson){
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-backdrop';
+  const box = document.createElement('div');
+  box.className = 'modal-box';
+  box.style.cssText += 'width:min(680px, 94vw); max-width:none;';
+
+  let person = initialPerson || currentOwner || '';
+
+  const title = document.createElement('div');
+  title.className = 'modal-title';
+  title.textContent = '오늘의 브리핑';
+  box.appendChild(title);
+
+  const headRow = document.createElement('div');
+  headRow.style.cssText = 'display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:12px;';
+  const dateSpan = document.createElement('span');
+  const nowD = todayDate();
+  dateSpan.textContent = formatDateShort(nowD);
+  dateSpan.style.cssText = 'font-size:12px; color:#888;';
+  headRow.appendChild(dateSpan);
+  const whoSel = document.createElement('select');
+  whoSel.style.cssText = 'font-size:12px; padding:5px 8px; border:1px solid #e3e1da; border-radius:8px; background:#fff;';
+  const people = [];
+  if(currentOwner) people.push(currentOwner);
+  getKnownOwners().forEach(n => { if(n !== currentOwner) people.push(n); });
+  people.forEach(n => {
+    const o = document.createElement('option');
+    o.value = n;
+    o.textContent = n + (n === currentOwner ? ' (나)' : '');
+    if(n === person) o.selected = true;
+    whoSel.appendChild(o);
+  });
+  whoSel.onchange = () => { person = whoSel.value; render(); };
+  headRow.appendChild(whoSel);
+  box.appendChild(headRow);
+
+  const bodyWrap = document.createElement('div');
+  box.appendChild(bodyWrap);
+
+  function close(){ if(backdrop.parentNode) document.body.removeChild(backdrop); }
+
+  function render(){
+    const b = buildBriefing(person);
+    bodyWrap.innerHTML = '';
+
+    const head = document.createElement('div');
+    head.style.cssText = 'background:#f7f6f2; border-radius:12px; padding:14px 16px; font-size:13.5px; line-height:1.65; margin-bottom:14px;';
+    head.textContent = briefingHeadline(b);
+    bodyWrap.appendChild(head);
+
+    if(b.timeline.length > 0){
+      const tl = document.createElement('div');
+      tl.style.cssText = 'margin-bottom:14px;';
+      const th = document.createElement('div');
+      th.textContent = '오늘 시각이 정해진 일정';
+      th.style.cssText = 'font-size:11px; font-weight:700; color:#888; margin-bottom:6px;';
+      tl.appendChild(th);
+      b.timeline.forEach(ev => {
+        const r = document.createElement('div');
+        r.style.cssText = 'display:flex; align-items:center; gap:8px; padding:5px 0; font-size:12.5px;';
+        const tm = document.createElement('span');
+        tm.textContent = ev.task.deadline ? formatDisplayTime(ev.task.deadline) : '하루 종일';
+        tm.style.cssText = 'flex:0 0 82px; font-weight:700; color:#1a1a1a;';
+        r.appendChild(tm);
+        const nm = document.createElement('span');
+        nm.textContent = ev.task.text || ev.task.category;
+        nm.style.cssText = 'flex:1; min-width:0; word-break:break-all;';
+        r.appendChild(nm);
+        const pj = document.createElement('span');
+        pj.textContent = ev.proj;
+        pj.style.cssText = 'font-size:11px; color:' + colorFor(ev.proj) + '; flex-shrink:0;';
+        r.appendChild(pj);
+        tl.appendChild(r);
+      });
+      bodyWrap.appendChild(tl);
+    }
+
+    if(b.total === 0){
+      const none = document.createElement('div');
+      none.style.cssText = 'padding:24px; text-align:center; color:#999; font-size:13px;';
+      none.textContent = '처리할 할 일이 없어요.';
+      bodyWrap.appendChild(none);
+    }
+
+    let order = 0;
+    b.buckets.forEach(bk => {
+      if(bk.items.length === 0) return;
+      const sec = document.createElement('div');
+      sec.style.cssText = 'margin-bottom:14px;';
+      const sh = document.createElement('div');
+      sh.style.cssText = 'display:flex; align-items:baseline; gap:7px; margin-bottom:6px;';
+      const dot = document.createElement('span');
+      dot.style.cssText = 'width:7px; height:7px; border-radius:50%; background:' + bk.color + '; flex-shrink:0;';
+      sh.appendChild(dot);
+      const sl = document.createElement('span');
+      sl.textContent = bk.label + ' ' + bk.items.length;
+      sl.style.cssText = 'font-size:13px; font-weight:700; color:' + bk.color + ';';
+      sh.appendChild(sl);
+      const hint = document.createElement('span');
+      hint.textContent = bk.hint;
+      hint.style.cssText = 'font-size:11px; color:#aaa;';
+      sh.appendChild(hint);
+      sec.appendChild(sh);
+
+      const listBox = document.createElement('div');
+      listBox.style.cssText = 'border:1px solid #e8e6e0; border-radius:10px; overflow:hidden;';
+      bk.items.forEach((it, i) => {
+        order++;
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex; align-items:flex-start; gap:9px; padding:9px 12px;' +
+          (i > 0 ? ' border-top:1px solid #f3f2ee;' : '');
+        const num = document.createElement('span');
+        num.textContent = order;
+        num.style.cssText = 'flex:0 0 18px; font-size:11px; font-weight:700; color:#bbb; margin-top:2px; text-align:right;';
+        row.appendChild(num);
+
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.style.cssText = 'margin-top:3px; flex-shrink:0; width:15px; height:15px; cursor:pointer;';
+        cb.title = '여기서 바로 완료 표시';
+        cb.onchange = () => {
+          it.task.done = cb.checked;
+          queueTaskSave(it.task, { done: it.task.done });
+          renderAll();
+          render();
+        };
+        row.appendChild(cb);
+
+        const mid = document.createElement('div');
+        mid.style.cssText = 'flex:1; min-width:0;';
+        const nm = document.createElement('div');
+        nm.textContent = it.task.text || '(내용 없음)';
+        nm.style.cssText = 'font-size:13px; font-weight:600; word-break:break-all; line-height:1.45;';
+        mid.appendChild(nm);
+        const meta = document.createElement('div');
+        meta.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap; margin-top:3px; font-size:11px; align-items:center;';
+        const pj = document.createElement('span');
+        pj.textContent = it.proj;
+        pj.style.cssText = 'color:' + colorFor(it.proj) + '; font-weight:600;';
+        meta.appendChild(pj);
+        it.reasons.forEach(r => {
+          const tag = document.createElement('span');
+          tag.textContent = r;
+          const warn = r.indexOf('지남') !== -1 || r.indexOf('못 끝낸') !== -1 || r.indexOf('오늘이 기한') !== -1;
+          tag.style.cssText = 'padding:1px 6px; border-radius:20px; background:' +
+            (warn ? '#fdecec' : '#f0efea') + '; color:' + (warn ? '#c0392b' : '#777') + ';';
+          meta.appendChild(tag);
+        });
+        mid.appendChild(meta);
+        row.appendChild(mid);
+
+        const go = document.createElement('button');
+        go.textContent = '보기';
+        go.style.cssText = 'font-size:10.5px; padding:3px 8px; height:auto; flex-shrink:0; margin-top:1px;';
+        go.onclick = () => {
+          close();
+          selectedDate = parseDateLabel(it.dateLabel);
+          ensureGroupForSelectedDate();
+          requestTaskFocus(it.proj, it.task.id);
+          renderAll();
+        };
+        row.appendChild(go);
+        listBox.appendChild(row);
+      });
+      sec.appendChild(listBox);
+      bodyWrap.appendChild(sec);
+    });
+
+    if(b.doneToday > 0){
+      const d = document.createElement('div');
+      d.style.cssText = 'font-size:11.5px; color:#1D9E75; margin-top:-4px;';
+      d.textContent = '오늘 이미 끝낸 일 ' + b.doneToday + '건';
+      bodyWrap.appendChild(d);
+    }
+  }
+  render();
+
+  const actions = document.createElement('div');
+  actions.style.cssText = 'display:flex; align-items:center; gap:10px; margin-top:16px;';
+  const autoLbl = document.createElement('label');
+  autoLbl.style.cssText = 'display:flex; align-items:center; gap:6px; font-size:12px; color:#777; cursor:pointer; flex:1;';
+  const autoCb = document.createElement('input');
+  autoCb.type = 'checkbox';
+  autoCb.checked = briefingAutoOn();
+  autoCb.onchange = () => {
+    try { localStorage.setItem(BRIEF_AUTO_KEY, autoCb.checked ? '1' : '0'); } catch(e){}
+  };
+  autoLbl.appendChild(autoCb);
+  autoLbl.appendChild(document.createTextNode('아침에 자동으로 열기'));
+  actions.appendChild(autoLbl);
+  const closeBtn = document.createElement('button');
+  closeBtn.className = 'primary';
+  closeBtn.textContent = '시작하기';
+  closeBtn.onclick = close;
+  actions.appendChild(closeBtn);
+  box.appendChild(actions);
+
+  backdrop.appendChild(box);
+  backdrop.addEventListener('mousedown', (e) => { if(e.target === backdrop) close(); });
+  document.body.appendChild(backdrop);
+}
+
+/* 아침에 한 번 자동으로 */
+const BRIEF_AUTO_KEY = 'briefingAuto_v1';
+const BRIEF_SEEN_KEY = 'briefingSeen_v1';
+const BRIEF_FROM_HOUR = 7;
+
+function briefingAutoOn(){
+  try { return localStorage.getItem(BRIEF_AUTO_KEY) !== '0'; } catch(e){ return true; }
+}
+
+function maybeAutoBriefing(){
+  if(!briefingAutoOn()) return;
+  if(!currentOwner) return;                       // 내 이름을 정해 둔 사람만
+  if(document.querySelector('.modal-backdrop')) return;   // 다른 창이 떠 있으면 방해하지 않음
+  const now = new Date();
+  if(now.getHours() < BRIEF_FROM_HOUR) return;    // 너무 이른 시간엔 띄우지 않음
+  const key = toISODate(now);
+  try { if(localStorage.getItem(BRIEF_SEEN_KEY) === key) return; } catch(e){}
+  const b = buildBriefing(currentOwner);
+  if(b.total === 0) return;                       // 할 일이 없으면 방해하지 않음
+  try { localStorage.setItem(BRIEF_SEEN_KEY, key); } catch(e){}
+  openBriefing(currentOwner);
+}
+
 /* ═══════════ 할 일 기한 ═══════════
    "언제까지 끝내야 하는가". 할 일이 놓인 날짜와 별개로 둘 수 있다.
    시트에서 안 쓰던 칸(E열)에 'YYYY-MM-DD'로 저장해서 재배포가 필요 없다. */
@@ -7094,6 +7462,8 @@ function startApp(){
   if(tb) tb.onclick = openTrashModal;
   const olb = document.getElementById('ownerLoadBtn');
   if(olb) olb.onclick = openOwnerLoad;
+  const bfb = document.getElementById('briefingBtn');
+  if(bfb) bfb.onclick = () => openBriefing(currentOwner);
   const snb = document.getElementById('stickyNoteToggleBtn');
   if(snb) snb.classList.toggle('is-on', !!stickyNotesVisible);
   loadData().then(() => {
@@ -7102,6 +7472,7 @@ function startApp(){
     try { updateTrashButton(); } catch(e){}
     try { saveSnapshot(); } catch(e){}
     setInterval(() => { try { saveSnapshot(); } catch(e){} }, 15000);
+    setTimeout(() => { try { maybeAutoBriefing(); } catch(e){} }, 900);
   });
   setTimeout(checkForUpdate, 4000);
   setInterval(checkForUpdate, 300000);
