@@ -428,7 +428,7 @@ const SNAP = 10;
 const colorHex = ['#7F77DD','#1D9E75','#D85A30','#D4537E','#BA7517','#2B7FB8','#B03A9B','#4C8C2B','#C0392B','#1AAAA0'];
 const colorMap = {};
 
-const APP_VERSION = '2026-12-07i';   // 파일을 새로 올릴 때마다 날짜가 바뀌어요
+const APP_VERSION = '2026-12-07j';   // 파일을 새로 올릴 때마다 날짜가 바뀌어요
 function setStatus(text){ document.getElementById('syncStatus').textContent = text; }
 (function showVersion(){
   const el = document.getElementById('appVersion');
@@ -2781,7 +2781,10 @@ function renderWeekly(){
           line.dataset.taskId = task.id;
           line.style.background = accentColor + '22';
           line.style.borderLeft = '3px solid ' + accentColor;
-          if(task.done){ line.style.textDecoration = 'line-through'; line.style.opacity = '0.55'; }
+          line.dataset.proj = proj.name;
+          // 내 몫이 아닌 일은 일간보기와 똑같이 연하게
+          if(task.done) line.style.textDecoration = 'line-through';
+          if(task.done || isTaskDimmed(task, proj.name)) line.style.opacity = '0.55';
           const wDue = getDue(task);
           const wLabel = wDue ? dueShortLabel(task) : '';
           const wc = wLabel ? dueChipColors(task) : null;
@@ -2810,7 +2813,7 @@ function renderWeekly(){
             line.style.opacity = '0.3';
             if(e.dataTransfer){ e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', task.id); } catch(err){} }
           });
-          line.addEventListener('dragend', () => { line.style.opacity = task.done ? '0.55' : '1'; draggedWeeklyTask = null; });
+          line.addEventListener('dragend', () => { line.style.opacity = (task.done || isTaskDimmed(task, proj.name)) ? '0.55' : '1'; draggedWeeklyTask = null; });
           line.onclick = () => {
             selectedDate = day;
             ensureGroupForSelectedDate();
@@ -6253,7 +6256,7 @@ function renderLeft(){
       row.style.background = accentColor + '14';
       row.style.borderColor = accentColor + '33';
       // 내 몫이 아닌 일은 연하게 — 보이긴 하되 내 일과 구분되게
-      if(currentOwner && filterMode !== 'all' && !taskBelongsTo(task, proj.name, currentOwner)){
+      if(isTaskDimmed(task, proj.name)){
         row.style.opacity = '0.55';
       }
 
@@ -6667,12 +6670,13 @@ function updateWeeklyTaskLine(task){
   if(!weeklyViewOpen) return;
   const line = document.querySelector('.weekly-task-line[data-task-id="' + task.id + '"]');
   if(!line) return;
+  const dim = isTaskDimmed(task, line.dataset.proj || task.project);
   if(task.done){
     line.style.textDecoration = 'line-through';
     line.style.opacity = '0.55';
   } else {
     line.style.textDecoration = 'none';
-    line.style.opacity = '1';
+    line.style.opacity = dim ? '0.55' : '1';
   }
 }
 
@@ -6779,6 +6783,12 @@ function setTaskAssignee(task, name){
 
 /* 이 할 일이 그 사람 몫인가.
    지정이 없으면 콘서트 담당자 전원의 공동 업무로 본다. */
+// 내 몫이 아닌 일인가 — 일간보기와 주간보기가 같은 기준을 쓰도록 한 군데로 모음
+function isTaskDimmed(task, projName){
+  if(!currentOwner || filterMode === 'all') return false;
+  return !taskBelongsTo(task, projName || task.project, currentOwner);
+}
+
 function taskBelongsTo(task, projName, person){
   if(!person) return true;
   const a = getTaskAssignee(task);
