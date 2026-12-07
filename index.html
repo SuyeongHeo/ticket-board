@@ -428,7 +428,7 @@ const SNAP = 10;
 const colorHex = ['#7F77DD','#1D9E75','#D85A30','#D4537E','#BA7517','#2B7FB8','#B03A9B','#4C8C2B','#C0392B','#1AAAA0'];
 const colorMap = {};
 
-const APP_VERSION = '2026-12-07j';   // 파일을 새로 올릴 때마다 날짜가 바뀌어요
+const APP_VERSION = '2026-12-07k';   // 파일을 새로 올릴 때마다 날짜가 바뀌어요
 function setStatus(text){ document.getElementById('syncStatus').textContent = text; }
 (function showVersion(){
   const el = document.getElementById('appVersion');
@@ -1266,6 +1266,8 @@ function collectOwnerLoad(includeDone){
       return perPerson[nm];
     };
     let open = 0, done = 0, overdue = 0, total = 0;
+    // 누군가에게 지정된 할 일 수 — 둘이 같이 하는 일도 "한 건"으로만 센다
+    let asgOpen = 0, asgDone = 0, asgOverdue = 0, asgTotal = 0;
     data.forEach(g => {
       const gd = parseDateLabel(g.date);
       g.projects.forEach(pr => {
@@ -1279,6 +1281,8 @@ function collectOwnerLoad(includeDone){
           if(t.done) done++; else { open++; if(late) overdue++; }
           const asg = getTaskAssignee(t);
           if(asg){
+            asgTotal++;
+            if(t.done) asgDone++; else { asgOpen++; if(late) asgOverdue++; }
             splitOwnerNames(asg).forEach(nm => {
               const bk = bucketOf(nm);
               bk.total++;
@@ -1315,15 +1319,10 @@ function collectOwnerLoad(includeDone){
 
     const common = isCommonWork(pName);
     // 누군가에게 지정된 몫을 뺀 나머지 = 콘서트 담당자들의 공동 몫
-    let assignedOpen = 0, assignedDone = 0, assignedOverdue = 0, assignedTotal = 0;
-    Object.keys(perPerson).forEach(nm => {
-      assignedOpen += perPerson[nm].open; assignedDone += perPerson[nm].done;
-      assignedOverdue += perPerson[nm].overdue; assignedTotal += perPerson[nm].total;
-    });
-    const sharedOpen = Math.max(0, open - assignedOpen);
-    const sharedDone = Math.max(0, done - assignedDone);
-    const sharedOverdue = Math.max(0, overdue - assignedOverdue);
-    const sharedTotal = Math.max(0, total - assignedTotal);
+    const sharedOpen = Math.max(0, open - asgOpen);
+    const sharedDone = Math.max(0, done - asgDone);
+    const sharedOverdue = Math.max(0, overdue - asgOverdue);
+    const sharedTotal = Math.max(0, total - asgTotal);
 
     const everyone = list.slice();
     Object.keys(perPerson).forEach(nm => { if(everyone.indexOf(nm) === -1) everyone.push(nm); });
@@ -5951,6 +5950,134 @@ function openOwnerPicker(anchorEl, currentValue, onSelect){
   });
 }
 
+/* 보드에 등장하는 모든 사람 이름 (공동 담당 "허수영, 김윤서"는 한 명씩 떼어서) */
+function getKnownPeople(){
+  const set = new Set();
+  getKnownOwners().forEach(o => splitOwnerNames(o).forEach(n => set.add(n)));
+  knownOwnerNames.forEach(o => splitOwnerNames(o).forEach(n => set.add(n)));
+  return Array.from(set).sort((a, b) => a.localeCompare(b, 'ko'));
+}
+
+/* 할 일 담당자 고르기 — 여러 명 체크 가능.
+   둘 다 체크하면 두 사람 모두의 할 일이 되어 양쪽 화면에 진하게 보인다. */
+function openTaskAssigneePicker(anchorEl, task){
+  const rect = anchorEl.getBoundingClientRect();
+  const people = getKnownPeople();
+  const chosen = new Set(splitOwnerNames(getTaskAssignee(task)));
+  chosen.forEach(n => { if(!people.includes(n)) people.push(n); });
+
+  const box = document.createElement('div');
+  box.className = 'asg-picker';
+  box.style.cssText = 'position:fixed; z-index:3000; background:#fff; border:1px solid #d9d6cf; border-radius:10px;' +
+    ' box-shadow:0 10px 28px rgba(0,0,0,0.16); padding:11px; width:215px; font-size:13px;';
+  box.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - 228)) + 'px';
+  box.style.top = Math.max(8, Math.min(rect.bottom + 5, window.innerHeight - 340)) + 'px';
+
+  const title = document.createElement('div');
+  title.textContent = '누가 하나요?';
+  title.style.cssText = 'font-weight:700; color:#1a1a1a;';
+  box.appendChild(title);
+
+  const hint = document.createElement('div');
+  hint.textContent = '같이 하는 일이면 둘 다 체크하세요.';
+  hint.style.cssText = 'font-size:11px; color:#8d8980; margin:3px 0 8px;';
+  box.appendChild(hint);
+
+  const listBox = document.createElement('div');
+  listBox.style.cssText = 'max-height:190px; overflow:auto;';
+  box.appendChild(listBox);
+
+  const renderList = () => {
+    listBox.innerHTML = '';
+    if(people.length === 0){
+      const empty = document.createElement('div');
+      empty.textContent = '등록된 사람이 없어요.';
+      empty.style.cssText = 'font-size:12px; color:#aaa; padding:6px 2px;';
+      listBox.appendChild(empty);
+      return;
+    }
+    people.forEach(name => {
+      const lab = document.createElement('label');
+      lab.style.cssText = 'display:flex; align-items:center; gap:7px; padding:5px 4px; border-radius:6px; cursor:pointer;';
+      lab.onmouseenter = () => { lab.style.background = '#f3f2ee'; };
+      lab.onmouseleave = () => { lab.style.background = ''; };
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = chosen.has(name);
+      cb.style.cssText = 'width:15px; height:15px; margin:0; flex-shrink:0;';
+      cb.onchange = () => { if(cb.checked) chosen.add(name); else chosen.delete(name); };
+      const sp = document.createElement('span');
+      sp.textContent = getOwnerDisplay(name);
+      sp.style.cssText = 'color:' + ownerColorFor(name) + '; font-weight:600; word-break:break-all;';
+      lab.appendChild(cb);
+      lab.appendChild(sp);
+      listBox.appendChild(lab);
+    });
+  };
+  renderList();
+
+  const newWrap = document.createElement('div');
+  newWrap.style.cssText = 'display:flex; gap:4px; margin-top:8px; padding-top:8px; border-top:1px solid #efeee9;';
+  const newInput = document.createElement('input');
+  newInput.type = 'text';
+  newInput.placeholder = '새 이름';
+  newInput.autocomplete = 'off';
+  newInput.style.cssText = 'flex:1; min-width:0; font-size:12px; padding:5px 7px; border:1px solid #d9d6cf; border-radius:6px;';
+  const newBtn = document.createElement('button');
+  newBtn.textContent = '추가';
+  newBtn.style.cssText = 'font-size:12px; padding:5px 9px; flex-shrink:0;';
+  const addName = () => {
+    const clean = normalizeOwnerString(newInput.value);
+    if(!clean) return;
+    splitOwnerNames(clean).forEach(n => {
+      registerOwnerName(n);
+      if(!people.includes(n)) people.push(n);
+      chosen.add(n);
+    });
+    newInput.value = '';
+    renderList();
+    newInput.focus();
+  };
+  newBtn.onclick = addName;
+  newInput.addEventListener('keydown', (e) => {
+    if(e.key === 'Enter' && !e.isComposing){ e.preventDefault(); addName(); }
+  });
+  newWrap.appendChild(newInput);
+  newWrap.appendChild(newBtn);
+  box.appendChild(newWrap);
+
+  let outsideHandler = null;
+  const cleanup = () => {
+    if(outsideHandler){ document.removeEventListener('mousedown', outsideHandler, true); outsideHandler = null; }
+    if(box.parentNode) box.parentNode.removeChild(box);
+  };
+
+  const foot = document.createElement('div');
+  foot.style.cssText = 'display:flex; gap:5px; margin-top:9px;';
+  const clearBtn = document.createElement('button');
+  clearBtn.textContent = '담당 지우기';
+  clearBtn.style.cssText = 'flex:1; font-size:12px; padding:6px 4px;';
+  clearBtn.onclick = () => { cleanup(); setTaskAssignee(task, ''); };
+  const okBtn = document.createElement('button');
+  okBtn.textContent = '적용';
+  okBtn.className = 'primary';
+  okBtn.style.cssText = 'flex:1; font-size:12px; padding:6px 4px;';
+  okBtn.onclick = () => {
+    const picked = people.filter(n => chosen.has(n)).join(', ');
+    cleanup();
+    setTaskAssignee(task, picked);
+  };
+  foot.appendChild(clearBtn);
+  foot.appendChild(okBtn);
+  box.appendChild(foot);
+
+  document.body.appendChild(box);
+  setTimeout(() => {
+    outsideHandler = (e) => { if(!box.contains(e.target)) cleanup(); };
+    document.addEventListener('mousedown', outsideHandler, true);
+  }, 0);
+}
+
 function openInlineTextInput(rect, placeholder, onConfirm, initialValue){
   const input = document.createElement('input');
   input.type = 'text';
@@ -6442,24 +6569,27 @@ function renderLeft(){
       dueBtn.onclick = () => { openDuePicker(dueBtn, task); };
 
       const asgName = getTaskAssignee(task);
+      const asgPeople = splitOwnerNames(asgName);
       const byRule = isRuleAssigned(task);
       const asgBtn = document.createElement('button');
       if(asgName){
-        const ac = ownerColorFor(asgName);
+        const together = asgPeople.length > 1;
+        // 여러 명이 같이 하는 일은 한 사람 색 대신 공동 색으로
+        const ac = together ? '#4f46e5' : ownerColorFor(asgName);
         asgBtn.className = 'asg-chip';
-        asgBtn.textContent = asgName;
+        asgBtn.textContent = together ? asgPeople.join(' · ') : asgName;
         asgBtn.style.cssText = 'background:' + ac + '1a; color:' + ac + '; border-color:' + ac + (byRule ? '2b' : '44') + ';';
-        asgBtn.title = byRule
-          ? ('업무명 규칙으로 자동 지정됨 — ' + asgName + ' (눌러서 이 건만 바꾸기)')
-          : ('이 일의 담당 ' + asgName + ' — 눌러서 바꾸기');
+        asgBtn.title = together
+          ? (asgPeople.join(', ') + ' 가 함께 하는 일 — 눌러서 바꾸기')
+          : (byRule
+              ? ('업무명 규칙으로 자동 지정됨 — ' + asgName + ' (눌러서 이 건만 바꾸기)')
+              : ('이 일의 담당 ' + asgName + ' — 눌러서 바꾸기'));
       } else {
         asgBtn.className = 'asg-chip asg-empty';
         asgBtn.textContent = '담당';
-        asgBtn.title = '이 일을 누가 할지 정하기 (안 정하면 콘서트 담당자 공동)';
+        asgBtn.title = '이 일을 누가 할지 정하기 (여러 명 고르면 같이 하는 일)';
       }
-      asgBtn.onclick = () => {
-        openOwnerPicker(asgBtn, asgName, (picked) => { setTaskAssignee(task, picked); });
-      };
+      asgBtn.onclick = () => { openTaskAssigneePicker(asgBtn, task); };
 
       row.appendChild(check);
       row.appendChild(textInput);
