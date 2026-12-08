@@ -428,7 +428,7 @@ const SNAP = 10;
 const colorHex = ['#7F77DD','#1D9E75','#D85A30','#D4537E','#BA7517','#2B7FB8','#B03A9B','#4C8C2B','#C0392B','#1AAAA0'];
 const colorMap = {};
 
-const APP_VERSION = '2026-12-07l';   // 파일을 새로 올릴 때마다 날짜가 바뀌어요
+const APP_VERSION = '2026-12-08b';   // 파일을 새로 올릴 때마다 날짜가 바뀌어요
 function setStatus(text){ document.getElementById('syncStatus').textContent = text; }
 (function showVersion(){
   const el = document.getElementById('appVersion');
@@ -1335,18 +1335,18 @@ function collectOwnerLoad(includeDone){
       const mDone = (isOwner ? sharedDone : 0) + own.done;
       const mOver = (isOwner ? sharedOverdue : 0) + own.overdue;
       const mTotal = (isOwner ? sharedTotal : 0) + own.total;
-      if(!isOwner && mTotal === 0) return;
+      // 이 화면은 "누가 어떤 콘서트를 맡고 있나"만 본다.
+      // 회사 내부 공통 업무와, 남의 콘서트를 거드는 일은 빼고 숫자도 안 센다.
+      if(common || !isOwner) return;
+      if(mTotal === 0 && !isOwner) return;
 
       const b = bucket(nm);
       const entry = {
         name: pName, showIso: showIso, open: mOpen, done: mDone, total: mTotal,
         overdue: mOver, shared: names.length > 1, finished: finished,
-        closed: closed, common: common, helper: !isOwner
+        closed: closed, common: common, helper: false
       };
-      // "공통 업무"는 콘서트 수에서 빼고 따로 모음 (할 일 수는 그대로 셈)
-      if(common) b.commons.push(entry);
-      else if(isOwner) b.projects.push(entry);
-      else b.commons.push(entry);       // 거드는 콘서트는 콘서트 수에 안 넣음
+      b.projects.push(entry);
       b.open += mOpen; b.done += mDone; b.overdue += mOver;
     });
   });
@@ -5734,7 +5734,7 @@ function openConcertManager(anchorEl){
 
       const kindSel = document.createElement('select');
       kindSel.style.cssText = 'flex:0 0 96px; font-size:11px; padding:4px 4px; border:1px solid #e3e1da; border-radius:6px; background:#fafaf7;';
-      kindSel.title = '"공통 업무"로 두면 담당자별 현황의 콘서트 수에 들어가지 않아요';
+      kindSel.title = '"공통 업무"로 두면 담당자별 현황에 아예 나오지 않아요 (보드에서는 그대로 보여요)';
       [['', '콘서트'], ['common', '공통 업무']].forEach(([v, l]) => {
         const o2 = document.createElement('option');
         o2.value = v; o2.textContent = l;
@@ -6931,7 +6931,9 @@ function setTaskAssignee(task, name){
    지정이 없으면 콘서트 담당자 전원의 공동 업무로 본다. */
 // 내 몫이 아닌 일인가 — 일간보기와 주간보기가 같은 기준을 쓰도록 한 군데로 모음
 function isTaskDimmed(task, projName){
-  if(!currentOwner || filterMode === 'all') return false;
+  // 흐림은 "내 업무만" 볼 때만. 전체·팀별·태그 보기는 여러 사람 걸 같이 보는 화면이라
+  // 남의 미완료 업무도 또렷하게 보여야 한다.
+  if(!currentOwner || filterMode !== 'mine') return false;
   return !taskBelongsTo(task, projName || task.project, currentOwner);
 }
 
