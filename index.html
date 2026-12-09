@@ -219,7 +219,7 @@
     .task-row { gap: 8px; }
     .task-row input[type="text"] { font-size: 15px; height: 38px; }
     .task-text { flex: 1 1 100%; order: 1; }
-    .task-details { order: 2; }
+    .task-details { order: 3; }
     .task-deadline { width: 150px !important; order: 3; height: 38px !important; font-size: 15px !important; }
     .del-btn { padding: 8px 10px; }
     .task-row input[type="checkbox"] { width: 20px; height: 20px; order: 0; }
@@ -247,14 +247,21 @@
   .proj-btns { display: flex; gap: 6px; }
   .proj-btns button { font-size: 11px; padding: 4px 9px; }
   .task-row { display: flex; align-items: center; gap: 6px; padding: 8px 10px; margin-bottom: 6px; border: 1px solid transparent; border-radius: 8px; flex-wrap: wrap; }
+  /* 담당·기한·태그·버튼은 늘 보이되 제목 아랫줄에 둔다 — 제목 폭을 뺏지 않도록 */
+  .row-tools {
+    display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
+    flex: 1 1 100%; order: 2; margin-left: 24px; margin-top: 2px;
+  }
   .task-row input[type="text"] { font-size: 13px; height: 32px; border: 1px solid #d8d6cf; border-radius: 6px; padding: 0 8px; }
-  .task-text { flex: 1 1 0; min-width: 0; font-size: 14px !important; font-weight: 600; color: #1a1a1a; height: 34px !important; border: 1px solid transparent !important; background: transparent; padding: 0 6px !important; }
+  /* min-width 덕분에 버튼이 나타나도 제목이 과하게 줄지 않고, 자리가 모자라면 버튼이 아랫줄로 넘어간다 */
+  .task-text { flex: 1 1 0; min-width: 210px; order: 1; font-size: 14px !important; font-weight: 600; color: #1a1a1a; height: 34px !important; border: 1px solid transparent !important; background: transparent; padding: 0 6px !important; }
   .task-text:hover { background: #fff; }
   .task-text:focus { background: #fff; border-color: #d8d6cf !important; }
   .task-text.done { text-decoration: line-through; color: #999; font-weight: 400; }
   .task-assignee { width: 56px; flex-shrink: 0; }
   .task-deadline { width: 130px; flex-shrink: 0; font-family: inherit; font-size: 13px; height: 32px; border: 1px solid #d8d6cf; border-radius: 6px; padding: 0 8px; color: #1a1a1a; }
-  .task-row input[type="checkbox"] { width: 16px; height: 16px; flex-shrink: 0; }
+  .task-row input[type="checkbox"] { width: 16px; height: 16px; flex-shrink: 0; order: 0; }
+  .task-details { order: 3; }
   .del-btn { flex-shrink: 0; padding: 5px 7px; }
   .right-panel { background: transparent; }
   .right-title { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; font-size: 13px; color: #666; flex-wrap: wrap; gap: 4px; }
@@ -329,7 +336,7 @@
     .task-row { gap: 8px; padding: 10px 8px; }
     .task-row input[type="checkbox"] { width: 22px; height: 22px; order: 0; }
     .task-text { font-size: 15px !important; height: 40px !important; flex: 1 1 0; order: 1; }
-    .task-details { flex: 1 1 100%; order: 2; font-size: 14px !important; }
+    .task-details { flex: 1 1 100%; order: 3; font-size: 14px !important; }
     .task-row .del-btn { order: 3; padding: 8px 10px; min-width: 40px; min-height: 36px; }
 
     /* 메모 — 오른쪽 고정 대신 본문 위에 펼쳐지도록 */
@@ -428,7 +435,7 @@ const SNAP = 10;
 const colorHex = ['#7F77DD','#1D9E75','#D85A30','#D4537E','#BA7517','#2B7FB8','#B03A9B','#4C8C2B','#C0392B','#1AAAA0'];
 const colorMap = {};
 
-const APP_VERSION = '2026-12-08c';   // 파일을 새로 올릴 때마다 날짜가 바뀌어요
+const APP_VERSION = '2026-12-09b';   // 파일을 새로 올릴 때마다 날짜가 바뀌어요
 function setStatus(text){ document.getElementById('syncStatus').textContent = text; }
 (function showVersion(){
   const el = document.getElementById('appVersion');
@@ -6674,21 +6681,19 @@ function renderLeft(){
 
       row.appendChild(check);
       row.appendChild(textInput);
-      // 값이 정해진 칩은 아래 줄로 내려 제목 폭을 지킨다
-      if(!asgName) row.appendChild(asgBtn);
-      if(!dueIso) row.appendChild(dueBtn);
-      row.appendChild(tagBtn);
-      row.appendChild(copyBtn);
-      row.appendChild(moveBtn);
-      row.appendChild(delBtn);
-      // 정해진 담당·기한은 제목 아래 줄에 칩으로
-      if(dueIso || asgName){
-        const chipLine = document.createElement('div');
-        chipLine.style.cssText = 'flex:1 1 100%; margin-left:24px; margin-top:3px; display:flex; gap:5px; flex-wrap:wrap;';
-        if(asgName){ asgBtn.style.cssText += ' padding:3px 9px;'; chipLine.appendChild(asgBtn); }
-        if(dueIso){ dueBtn.style.cssText += ' padding:3px 9px;'; chipLine.appendChild(dueBtn); }
-        row.appendChild(chipLine);
-      }
+      // 담당·기한·태그·버튼은 모두 제목 아랫줄에. 값이 있든 없든 자리가 고정이라
+      // 지정할 때마다 버튼 위치가 바뀌지 않는다.
+      const tools = document.createElement('div');
+      tools.className = 'row-tools';
+      asgBtn.style.cssText += ' padding:3px 9px;';
+      dueBtn.style.cssText += ' padding:3px 9px;';
+      tools.appendChild(asgBtn);
+      tools.appendChild(dueBtn);
+      tools.appendChild(tagBtn);
+      tools.appendChild(copyBtn);
+      tools.appendChild(moveBtn);
+      tools.appendChild(delBtn);
+      row.appendChild(tools);
       row.appendChild(detailsInput);
       projWrap.appendChild(row);
     });
